@@ -17,7 +17,7 @@ jobs:
       - name: Supply diagnostic build metadata
         run: |
           if [ ! -f vita3k/util/include/util/fork_build.h ]; then
-            printf '%s\n' '#pragma once' '#define FORK_BUILD_SEQ 1' '#define RELEASE_VERSION 0' '#define FORK_BUILD_CHANGES "Madden Trace diagnostic"' > vita3k/util/include/util/fork_build.h
+            printf '%s\n' '#pragma once' '#define FORK_BUILD_SEQ 1' '#define FORK_BUILD_CHANGES "Madden Trace diagnostic"' > vita3k/util/include/util/fork_build.h
           fi
       - uses: actions/setup-java@v5
         with:
