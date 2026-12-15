@@ -1,0 +1,34 @@
+name: Madden Trace Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [madden-trace]
+    paths: ['madden-trace.patch', '.github/workflows/madden-trace.yml']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Apply diagnostic patch
+        run: git apply --check madden-trace.patch && git apply madden-trace.patch
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: hendrikmuhs/ccache-action@v1.2.23
+      - name: Setup
+        env:
+          VCPKG_ROOT: /usr/local/share/vcpkg
+        run: bash .ci/setup-android.sh
+      - name: Build
+        env:
+          VCPKG_ROOT: /usr/local/share/vcpkg
+        run: bash .ci/build-android.sh artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Madden-Trace-Android
+          path: artifacts/app.apk
