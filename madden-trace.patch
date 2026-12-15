@@ -1,0 +1,118 @@
+--- /dev/null
++++ b/vita3k/util/include/util/madden_trace.h
+@@ -0,0 +1,34 @@
++#pragma once
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <util/log.h>
++namespace madden_trace {
++inline std::atomic<bool> armed{false};
++inline std::atomic<int64_t> deadline{0};
++inline std::atomic<unsigned> budget{0};
++inline std::atomic<unsigned> capture{0};
++inline int64_t now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
++inline void input(uint32_t buttons) {
++    static std::atomic<uint32_t> previous{0};
++    const auto old = previous.exchange(buttons);
++    constexpr uint32_t combo = 0x9, circle = 0x2000;
++    if ((buttons & combo) == combo && (old & combo) != combo) {
++        bool enabled = !armed.load(); armed.store(enabled); deadline.store(0);
++        LOG_INFO("MADDEN_TRACE armed={}", enabled);
++    }
++    if (armed.load() && (buttons & circle) && !(old & circle)) {
++        auto id = capture.fetch_add(1) + 1;
++        budget.store(4000); deadline.store(now() + 250);
++        LOG_INFO("MADDEN_TRACE BEGIN capture={}", id);
++    }
++}
++inline void write(uint32_t pc, uint32_t addr, unsigned size, uint64_t value, int thread) {
++    if (!armed.load(std::memory_order_relaxed) || pc < 0x81000000u || pc >= 0x82400000u || now() >= deadline.load()) return;
++    unsigned left = budget.load();
++    while (left && !budget.compare_exchange_weak(left, left - 1)) {}
++    if (!left) return;
++    LOG_INFO("MADDEN_TRACE capture={} thread={} pc={:08X} addr={:08X} size={} value={:X}", capture.load(), thread, pc, addr, size, value);
++    if (left == 1) LOG_INFO("MADDEN_TRACE capture limit reached");
++}
++}
+--- a/vita3k/cpu/src/dynarmic_cpu.cpp
++++ b/vita3k/cpu/src/dynarmic_cpu.cpp
+@@ -19,6 +19,7 @@
+ #include <cpu/impl/dynarmic_cpu.h>
+ #include <cpu/state.h>
+ #include <util/log.h>
++#include <util/madden_trace.h>
+ 
+ #include <cpu/functions.h>
+ #include <mem/functions.h>
+@@ -503,6 +504,7 @@
+         }
+ 
+         *ptr.get(*parent->mem) = value;
++        madden_trace::write(cpu->get_pc(), addr, sizeof(T), static_cast<uint64_t>(value), parent->thread_id);
+         if (cpu->log_mem) {
+             LOG_TRACE("Write uint{}_t at addr: 0x{:x}, val = 0x{:x}", sizeof(T) * 8, addr, value);
+         }
+@@ -542,6 +544,7 @@
+         }
+ 
+         auto result = Ptr<T>(addr).atomic_compare_and_swap(*parent->mem, value, expected);
++        if (result) madden_trace::write(cpu->get_pc(), addr, sizeof(T), static_cast<uint64_t>(value), parent->thread_id);
+         if (cpu->log_mem) {
+             LOG_TRACE("Write uint{}_t at addr: 0x{:x}, val = 0x{:x}, expected = 0x{:x}", sizeof(T) * 8, addr, value, expected);
+         }
+@@ -646,13 +649,13 @@
+     config.arch_version = Dynarmic::A32::ArchVersion::v7;
+     config.callbacks = cb.get();
+     if (parent->mem->use_page_table) {
+-        config.page_table = (log_mem || !cpu_opt) ? nullptr : reinterpret_cast<decltype(config.page_table)>(parent->mem->page_table.get());
++        config.page_table = nullptr; // diagnostic build: route writes through callbacks
+         config.absolute_offset_page_table = true;
+         // the fast path reads through the first page only (so the page straddling accesses must use the callbacks)
+         config.detect_misaligned_access_via_page_table = 16 | 32 | 64;
+         config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+     } else if (!log_mem && cpu_opt) {
+-        config.fastmem_pointer = std::bit_cast<uintptr_t>(parent->mem->memory.get());
++        // diagnostic build: no fastmem pointer
+     }
+     config.hook_hint_instructions = true;
+     config.global_monitor = &shared_monitor;
+--- a/vita3k/ctrl/src/ctrl.cpp
++++ b/vita3k/ctrl/src/ctrl.cpp
+@@ -24,6 +24,7 @@
+ #include <display/state.h>
+ #include <kernel/state.h>
+ #include <util/log.h>
++#include <util/madden_trace.h>
+ 
+ #ifdef __ANDROID__
+ #include <SDL3/SDL_system.h>
+@@ -677,6 +678,7 @@
+     uint64_t timestamp = std::chrono::duration_cast<std::chrono::microseconds>(ts.time_since_epoch()).count();
+     pData->timeStamp = timestamp;
+     retrieve_ctrl_data(emuenv, port, is_v2, negative, from_ext, pData->buttons, pData->lx, pData->ly, pData->rx, pData->ry);
++    if (port == 0 || port == 1) madden_trace::input(negative ? ~pData->buttons : pData->buttons);
+     if (is_v2)
+         report_extra_buttons(emuenv, port, negative ? ~pData->buttons : pData->buttons);
+ 
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -41,7 +41,7 @@
+ 
+ 	defaultConfig {
+ 		// namespace stays org.vita3k.emulator: it is the Java package the JNI symbols are bound to
+-		applicationId = "org.vita3kplus.emulator"
++		applicationId = "org.vita3kplus.maddentrace"
+ 		minSdk = 28
+ 		targetSdk = 35
+ 		versionCode = appVerHi * 100 + appVerMid * 10 + appVerLo
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App name -->
+-    <string name="app_name">Vita3K+</string>
++    <string name="app_name">Vita3K+ Madden Trace</string>
+ 
+     <!-- Common actions -->
+     <string name="action_ok">OK</string>
