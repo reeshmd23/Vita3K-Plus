@@ -19,6 +19,26 @@ jobs:
           if [ ! -f vita3k/util/include/util/fork_build.h ]; then
             printf '%s\n' '#pragma once' '#define FORK_BUILD_SEQ 1' '#define FORK_BUILD_CHANGES "Madden Trace diagnostic"' > vita3k/util/include/util/fork_build.h
           fi
+      - name: Adapt ATRAC9 API for pinned dependency
+        run: |
+          if ! grep -q Atrac9DecodeBounded external/LibAtrac9/C/src/libatrac9.h; then
+            python3 - <<'PY'
+          from pathlib import Path
+          p = Path("vita3k/codec/src/atrac9.cpp")
+          s = p.read_text()
+          s = s.replace("#include <algorithm>", "#include <algorithm>\n#include <vector>")
+          old = "    const int res = Atrac9DecodeBounded(decoder_handle, data, superframe_data_left, reinterpret_cast<short *>(result.data()), &decode_used);"
+          new = """    if (!data || superframe_data_left <= 0 || size < static_cast<uint32_t>(superframe_data_left))
+                  return false;
+              std::vector<uint8_t> padded(data, data + superframe_data_left);
+              padded.resize(padded.size() + 4096, 0);
+              const int res = Atrac9Decode(decoder_handle, padded.data(), reinterpret_cast<short *>(result.data()), &decode_used);
+              if (decode_used < 0 || decode_used > superframe_data_left)
+                  return false;"""
+          assert old in s
+          p.write_text(s.replace(old, new))
+          PY
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
